@@ -1,0 +1,1 @@
+export type ProductStatus = 'active' | 'out_of_stock';

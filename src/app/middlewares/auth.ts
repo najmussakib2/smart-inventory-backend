@@ -1,0 +1,81 @@
+import { NextFunction, Request, Response } from 'express';
+import httpStatus from 'http-status';
+import { JwtPayload } from 'jsonwebtoken';
+import config from '../config';
+import AppError from '../errors/AppError';
+import { TUserRole } from '../modules/User/user.interface';
+import { User } from '../modules/User/user.model';
+import catchAsync from '../utils/catchAsync';
+import { verifyToken } from '../modules/Auth/auth.utils';
+
+const auth = (...requiredRoles: TUserRole[]) => {
+  return catchAsync(async (req: Request, res: Response, next: NextFunction) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith("Bearer ")) {
+      throw new AppError(
+        httpStatus.UNAUTHORIZED,
+        "You are not authorized!"
+      );
+    }
+
+    const token = authHeader.split(" ")[1];
+
+    let decoded: JwtPayload;
+    try {
+      decoded = verifyToken(
+        token,
+        config.jwt_access_secret as string
+      ) as JwtPayload;
+    } catch {
+      throw new AppError(
+        httpStatus.UNAUTHORIZED,
+        "Invalid token!"
+      );
+    }
+
+    const { role, userId, iat } = decoded;
+
+    // checking if the user is exist
+    const user = await User.findById(userId);
+
+    if (!user) {
+      throw new AppError(httpStatus.NOT_FOUND, 'This user is not found !');
+    }
+    // checking if the user is already deleted
+
+    const isDeleted = user?.isDeleted;
+
+    if (isDeleted) {
+      throw new AppError(httpStatus.FORBIDDEN, 'This user is deleted !');
+    }
+
+    // checking if the user is blocked
+    const userStatus = user?.status;
+
+    if (userStatus === 'blocked') {
+      throw new AppError(httpStatus.FORBIDDEN, 'This user is blocked ! !');
+    }
+
+    if (
+      user.passwordChangedAt &&
+      User.isJWTIssuedBeforePasswordChanged(
+        user.passwordChangedAt,
+        iat as number,
+      )
+    ) {
+      throw new AppError(httpStatus.UNAUTHORIZED, 'You are not authorized !');
+    }
+
+    if (requiredRoles && !requiredRoles.includes(role)) {
+      throw new AppError(
+        httpStatus.UNAUTHORIZED,
+        'You are not authorized  hi!',
+      );
+    }
+
+    req.user = decoded as JwtPayload & { role: string };
+    next();
+  });
+};
+
+export default auth;
